@@ -69,6 +69,7 @@ export default function EditPage() {
   const [loading, setLoading] = useState(true);
   const [editableSectionIds, setEditableSectionIds] = useState<string[] | null>(null);
   const [claimsLoaded, setClaimsLoaded] = useState(false);
+  const [groundTruthSettled, setGroundTruthSettled] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
 
   const isMobile = useIsMobile();
@@ -187,7 +188,8 @@ export default function EditPage() {
     // Also load ground truth (current version) for metrics computation
     loadArticle(articleId, 'current')
       .then((art) => { setGroundTruthArticle(art); groundTruthRef.current = art; })
-      .catch((err) => console.error('Failed to load ground truth:', err));
+      .catch((err) => console.error('Failed to load ground truth:', err))
+      .finally(() => setGroundTruthSettled(true));
 
     // Claims load in BOTH conditions. Only the sidebar is condition-gated; the
     // section stratification needs the same claim data either way, otherwise a
@@ -263,13 +265,13 @@ export default function EditPage() {
 
   // --- Select editable sections (stratified sampling) ---
   useEffect(() => {
-    // Wait for the claims fetch to settle. Stratifying on an empty list first
-    // would unlock one set of sections and then swap it under the participant.
-    if (!article || loading || !claimsLoaded) return;
+    // Wait for the claims and the current revision to settle: the choice uses
+    // both, so picking early gave slow connections different sections.
+    if (!article || loading || !claimsLoaded || !groundTruthSettled) return;
     const gt = groundTruthRef.current;
     const selected = selectEditableSections(article, gt, claimGroups);
     setEditableSectionIds(selected);
-  }, [article, claimGroups, loading, claimsLoaded]);
+  }, [article, claimGroups, loading, claimsLoaded, groundTruthSettled]);
 
   // --- Timer ---
   useEffect(() => {
@@ -814,7 +816,7 @@ export default function EditPage() {
               onSectionFocus={handleSectionFocus}
               onSectionBlur={handleSectionBlur}
               claims={condition === 'treatment' ? claimGroupsAsLegacyClaims : []}
-              readOnly={viewMode === 'read'}
+              readOnly={viewMode === 'read' || !editableSectionIds}
               editableSectionIds={editableSectionIds}
             />
 
