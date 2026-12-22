@@ -139,7 +139,8 @@ export default function AdminPage() {
       if (key?.startsWith('wikicred_participant_data_')) {
         try {
           const data = JSON.parse(localStorage.getItem(key)!);
-          all.push(data);
+          // Self-serve runs (/try/runs shows those) have no sessions to analyse
+          if (data?.participant?.id && Array.isArray(data.sessions)) all.push(data);
         } catch {
           // skip invalid entries
         }
@@ -700,7 +701,8 @@ export default function AdminPage() {
                 if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
                 const rows = await res.json();
                 if (Array.isArray(rows)) {
-                  for (const row of rows) {
+                  const participantRows = rows.filter((row) => row.data?.kind !== 'self-serve-run');
+                  for (const row of participantRows) {
                     if (row.participant_id && row.data) {
                       localStorage.setItem(
                         `wikicred_participant_data_${row.participant_id}`,
@@ -709,7 +711,7 @@ export default function AdminPage() {
                     }
                   }
                   loadAllParticipants();
-                  alert(`Synced ${rows.length} participants from server.`);
+                  alert(`Synced ${participantRows.length} participants from server. ${rows.length - participantRows.length} self-serve runs are listed at /try/runs.`);
                 }
               } catch (err) {
                 console.error('Sync failed:', err);

@@ -6,6 +6,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.BASE_URL || 'http://localhost:3001',
     headless: true,
+    launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
     screenshot: 'only-on-failure',
   },
   projects: [

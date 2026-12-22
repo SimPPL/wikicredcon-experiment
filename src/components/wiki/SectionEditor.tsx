@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ArticleSection, Citation } from '@/types';
+import { newCitation } from '@/lib/utils';
 
 interface SectionEditorProps {
   section: ArticleSection;
@@ -34,13 +35,7 @@ function EditableReferences({
 
   const handleAdd = () => {
     if (!newRefText.trim()) return;
-    const newCitation: Citation = {
-      id: `new-${Date.now()}`,
-      index: citations.length,
-      text: newRefText.trim(),
-      url: newRefUrl.trim() || undefined,
-    };
-    onChange([...citations, newCitation]);
+    onChange([...citations, newCitation(citations, newRefText.trim(), newRefUrl.trim() || undefined)]);
     setNewRefText('');
     setNewRefUrl('');
     setShowAddForm(false);
@@ -307,7 +302,7 @@ export default function SectionEditor({
             [edit]
           </span>
         )}
-        {renderContentWithCitations(displayContent, section.citations)}
+        {renderContentWithCitations(displayContent, currentCitations)}
       </div>
     );
   }
@@ -380,7 +375,7 @@ export default function SectionEditor({
   return (
     <div className="mb-4">
       {heading}
-      {renderContentWithCitations(displayContent, section.citations)}
+      {renderContentWithCitations(displayContent, currentCitations)}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isDbConfigured, upsertParticipant, listParticipants, deleteAllExcept, getParticipant, deleteParticipants } from '@/lib/db';
-import { EXPERIMENT } from '@/lib/constants';
+import { isAdmin } from '@/lib/admin-auth';
 
 // Participant data is stored in Neon Postgres (free tier, provisioned via the
 // Vercel Marketplace — DATABASE_URL is injected automatically). The client
@@ -11,14 +11,6 @@ const NOT_CONFIGURED = NextResponse.json(
   { error: 'Database not configured — set DATABASE_URL (Vercel Neon integration)' },
   { status: 503 }
 );
-
-// Listing every row (which carries participant emails) and deleting rows need
-// the facilitator password in an x-admin-key header. Set ADMIN_KEY in Vercel;
-// until then the /admin password is accepted.
-function isAdmin(request: Request): boolean {
-  const key = process.env.ADMIN_KEY || EXPERIMENT.ADMIN_PASSWORD;
-  return request.headers.get('x-admin-key') === key;
-}
 
 const FORBIDDEN = () => NextResponse.json({ error: 'Admin key required' }, { status: 401 });
 

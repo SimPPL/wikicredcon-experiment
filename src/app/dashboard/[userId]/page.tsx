@@ -221,7 +221,7 @@ export default function DashboardPage() {
         </h1>
         <div className="flex items-center justify-between flex-wrap gap-2">
           <p className="text-sm mt-1" style={{ color: 'var(--wiki-text-secondary)' }}>
-            WikiCredCon Editing Experiment — {data.participant.email}
+            WikiCredCon Editing Experiment
           </p>
           <div className="flex gap-2 flex-wrap">
             <button
@@ -652,7 +652,7 @@ export default function DashboardPage() {
                           <div style={{ fontWeight: 500 }}>{cm.tabSwitchCount} ({formatDuration(cm.totalTabAwayMs)} away)</div>
                           {session.condition === 'treatment' && (
                             <>
-                              <div style={{ color: '#72777d' }}>Claims viewed</div>
+                              <div style={{ color: '#72777d' }}>Claims clicked</div>
                               <div style={{ fontWeight: 500 }}>{cm.arbiterClaimsViewed}</div>
                               <div style={{ color: '#72777d' }}>Claims panel time</div>
                               <div style={{ fontWeight: 500 }}>{formatDuration(cm.arbiterTimeSpentMs)}</div>

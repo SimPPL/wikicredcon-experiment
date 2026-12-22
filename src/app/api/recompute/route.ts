@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { promises as fs } from 'fs';
 import path from 'path';
-import type { Article, ParticipantData } from '@/types';
-import { computeGranularMetrics } from '@/lib/metrics-computation';
+import type { Article, ClaimGroup, ParticipantData } from '@/types';
+import { computeCitationReliability, computeGranularMetrics } from '@/lib/metrics-computation';
+import { curateClaimGroups } from '@/lib/claim-curation';
+import { isAdmin } from '@/lib/admin-auth';
 import { isDbConfigured, listParticipants, upsertParticipant } from '@/lib/db';
 
 async function loadArticle(articleId: string, version: 'past' | 'current'): Promise<Article | null> {
@@ -15,7 +17,17 @@ async function loadArticle(articleId: string, version: 'past' | 'current'): Prom
   }
 }
 
-export async function POST() {
+async function readData<T>(file: string, fallback: T): Promise<T> {
+  try {
+    return JSON.parse(await fs.readFile(path.join(process.cwd(), 'public', 'data', file), 'utf-8')) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+// Rewrites every participant's stored metrics, so it needs the admin key.
+export async function POST(request: Request) {
+  if (!isAdmin(request)) return NextResponse.json({ error: 'Admin key required' }, { status: 401 });
   try {
     if (!isDbConfigured()) {
       return NextResponse.json(
@@ -25,10 +37,12 @@ export async function POST() {
     }
 
     const rows = await listParticipants();
+    const reliability = await readData<Record<string, number>>('domain-reliability.json', {});
     const results: Array<{ pid: string; sessions: Array<{ articleId: string; hadMetrics: boolean; nowHasMetrics: boolean; improvement: number | null }> }> = [];
 
     for (const row of rows) {
       const data: ParticipantData = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data as ParticipantData);
+      if (!Array.isArray(data.sessions)) continue; // self-serve runs have no sessions
       let changed = false;
 
       const sessionResults: typeof results[0]['sessions'] = [];
@@ -41,7 +55,11 @@ export async function POST() {
 
         if (pastArticle && currentArticle) {
           try {
-            session.computedMetrics = computeGranularMetrics(session, pastArticle, currentArticle);
+            const claims = curateClaimGroups(
+              await readData<ClaimGroup[]>(`claims/${session.articleId}.json`, []), pastArticle.title);
+            const metrics = computeGranularMetrics(session, pastArticle, currentArticle, claims);
+            metrics.averageCitationReliability = computeCitationReliability(metrics, reliability);
+            session.computedMetrics = metrics;
             changed = true;
             sessionResults.push({
               articleId: session.articleId,

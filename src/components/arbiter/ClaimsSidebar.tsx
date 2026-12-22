@@ -11,6 +11,7 @@ interface ClaimsSidebarProps {
   sectionTitles?: Record<string, string>;
   onClaimView?: (claimId: string) => void;
   onClaimClick?: (claimId: string) => void;
+  onGroupOpen?: (groupId: string | null) => void;
   onLinkEvent?: (url: string, sourceType: string, action: 'click' | 'copy') => void;
   /** The four sections the task unlocks. Claims pointing outside them are context, not work. */
   editableSectionIds?: string[] | null;
@@ -265,6 +266,7 @@ export default function ClaimsSidebar({
   sectionTitles = {},
   onClaimView,
   onClaimClick,
+  onGroupOpen,
   onLinkEvent,
   editableSectionIds = null,
   onJumpToSection,
@@ -273,6 +275,13 @@ export default function ClaimsSidebar({
 }: ClaimsSidebarProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('claims');
+
+  // Report which group's claims are on screen, so reading time can be measured
+  const visibleGroupId = collapsed ? null : selectedGroupId;
+  useEffect(() => {
+    onGroupOpen?.(visibleGroupId);
+  }, [visibleGroupId, onGroupOpen]);
+
   const isMobile = useIsMobile();
   const [highlightPulse, setHighlightPulse] = useState(false);
   const [showAccurate, setShowAccurate] = useState(false);

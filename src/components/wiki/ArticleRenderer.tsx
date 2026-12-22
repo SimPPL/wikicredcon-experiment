@@ -106,7 +106,7 @@ export default function ArticleRenderer({
       {(() => {
         // Citation ids repeat across sections, so key by section + citation id
         const allCitations = article.sections.flatMap(s =>
-          s.citations.map(c => ({ ...c, key: `${s.id}-${c.id}` }))
+          (editedCitations?.[s.id] ?? s.citations).map(c => ({ ...c, key: `${s.id}-${c.id}` }))
         );
         if (allCitations.length === 0) return null;
         return (

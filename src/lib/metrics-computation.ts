@@ -60,6 +60,11 @@ function wordTokens(text: string): string[] {
   return text.split(/\s+/).filter(Boolean);
 }
 
+// Lower-case words without surrounding punctuation or citation markers
+function claimWords(text: string): string[] {
+  return text.toLowerCase().replace(/\[\d+\]/g, ' ').match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? [];
+}
+
 function countWordDelta(
   original: string,
   edited: string
@@ -523,28 +528,25 @@ export function computeGranularMetrics(
       return { coverage: 0, relevant: 0, addressed: 0 };
     }
 
-    // Build the editor's added text (what they wrote that wasn't in the original)
-    let addedText = '';
+    // Only words the editor put in count. The original section text is on the
+    // claims' topic already, so matching against it credited unrelated edits.
+    const addedWords = new Set<string>();
     for (const section of pastArticle.sections) {
-      const edited = session.finalContent[section.id] ?? section.content;
-      if (edited !== section.content) {
-        // Simple: take the edited text (it contains both old + new)
-        addedText += ' ' + edited.toLowerCase();
+      const before = new Set(claimWords(section.content));
+      for (const w of claimWords(session.finalContent[section.id] ?? section.content)) {
+        if (!before.has(w)) addedWords.add(w);
       }
     }
 
-    // A claim group is "addressed" if keywords from its title or claims
-    // appear in the edited text
+    // A claim group is "addressed" if at least two different keywords from its
+    // title or claims appear among the added words
     let addressed = 0;
     for (const group of relevantGroups) {
-      const keywords = group.groupTitle.toLowerCase().split(/\s+/).filter(w => w.length > 4);
-      // Also extract keywords from individual claims
-      for (const claim of (group.claims || [])) {
-        keywords.push(...claim.claimText.toLowerCase().split(/\s+/).filter(w => w.length > 5));
-      }
-      // Check if at least 2 keywords appear in the added text
-      const matchCount = keywords.filter(kw => addedText.includes(kw)).length;
-      if (matchCount >= 2) addressed++;
+      const keywords = new Set([
+        ...claimWords(group.groupTitle).filter(w => w.length > 4),
+        ...(group.claims || []).flatMap(c => claimWords(c.claimText).filter(w => w.length > 5)),
+      ]);
+      if ([...keywords].filter(kw => addedWords.has(kw)).length >= 2) addressed++;
     }
 
     return {
@@ -556,7 +558,7 @@ export function computeGranularMetrics(
 
   const arbiterClaimsViewed = new Set(
     session.arbiterInteractions
-      .filter(a => a.action === 'view' || a.action === 'click')
+      .filter(a => (a.action === 'view' || a.action === 'click') && !/^(group|section-jump):/.test(a.claimId))
       .map(a => a.claimId)
   ).size;
   const arbiterTimeSpentMs = session.arbiterInteractions.reduce((s, a) => s + a.duration, 0);

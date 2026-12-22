@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { LS_KEYS, EXPERIMENT } from '@/lib/constants';
 import { getArticleForPhase } from '@/lib/experiment';
 import { loadArticle, loadClaimGroups } from '@/lib/articles';
-import { formatDuration, generateId } from '@/lib/utils';
+import { formatDuration, generateId, newCitation } from '@/lib/utils';
 import type {
   Participant,
   Article,
@@ -13,7 +13,6 @@ import type {
   ExperimentPhase,
   EditSession,
   EditEvent,
-  CitationEvent,
   ArbiterInteraction,
   TabBlurEvent,
 } from '@/types';
@@ -83,7 +82,26 @@ export default function EditPage() {
   const editedCitationsRef = useRef<Record<string, import('@/types').Citation[]>>({});
   const groundTruthRef = useRef<Article | null>(null);
   const articleRef = useRef<Article | null>(null);
+  const claimGroupsRef = useRef<ClaimGroup[]>([]);
+  // The claim group open in the panel, and when its time was last counted.
+  const openGroupRef = useRef<{ interaction: ArbiterInteraction; since: number } | null>(null);
   const flushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Bank the running clocks (section in focus, claim group on screen) into the
+  // session, so a refresh or a publish never drops the time since the last event.
+  const bankTime = useCallback(() => {
+    const now = Date.now();
+    if (sectionFocusStart.current && sessionRef.current) {
+      const { sectionId, startTime } = sectionFocusStart.current;
+      sessionRef.current.sectionTimes[sectionId] =
+        (sessionRef.current.sectionTimes[sectionId] || 0) + (now - startTime);
+      sectionFocusStart.current = { sectionId, startTime: now };
+    }
+    if (openGroupRef.current) {
+      openGroupRef.current.interaction.duration += now - openGroupRef.current.since;
+      openGroupRef.current.since = now;
+    }
+  }, []);
 
   // --- Initialize ---
   useEffect(() => {
@@ -156,6 +174,13 @@ export default function EditPage() {
       });
       setEditedContent(initial);
       editedContentRef.current = initial;
+
+      // References are stored beside the text; without this a refresh dropped them.
+      try {
+        const savedRefs = JSON.parse(restoredSession?.finalContent?.['__editedCitations__'] || '{}');
+        setEditedCitations(savedRefs);
+        editedCitationsRef.current = savedRefs;
+      } catch { /* unreadable copy: fall back to the article's own references */ }
       setLoading(false);
     });
 
@@ -169,7 +194,7 @@ export default function EditPage() {
     // control participant would be editing different sections than a treatment
     // participant on the same article.
     loadClaimGroups(articleId)
-      .then(setClaimGroups)
+      .then((groups) => { setClaimGroups(groups); claimGroupsRef.current = groups; })
       .catch(() => setClaimGroups([]))
       .finally(() => setClaimsLoaded(true));
 
@@ -202,12 +227,15 @@ export default function EditPage() {
     // Tab visibility tracking
     const handleVisibility = () => {
       if (document.hidden) {
+        bankTime();
         tabBlurStart.current = Date.now();
       } else if (tabBlurStart.current && sessionRef.current) {
         const duration = Date.now() - tabBlurStart.current;
         const event: TabBlurEvent = { timestamp: tabBlurStart.current, duration };
         sessionRef.current.tabBlurEvents.push(event);
         tabBlurStart.current = null;
+        // Time in another tab is not time spent reading claims
+        if (openGroupRef.current) openGroupRef.current.since = Date.now();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -215,7 +243,10 @@ export default function EditPage() {
     // Flush to localStorage periodically — include current edits in finalContent
     // so they survive page refresh
     flushIntervalRef.current = setInterval(() => {
-      if (sessionRef.current) {
+      // Until the article has loaded there is nothing to save, and writing the
+      // empty copy would erase the edits being restored.
+      if (sessionRef.current && articleRef.current) {
+        if (!document.hidden) bankTime();
         sessionRef.current.finalContent = { ...editedContentRef.current };
         if (Object.keys(editedCitationsRef.current).length > 0) {
           sessionRef.current.finalContent['__editedCitations__'] = JSON.stringify(editedCitationsRef.current);
@@ -317,6 +348,7 @@ export default function EditPage() {
       });
     }
     if (sessionRef.current) {
+      sessionRef.current.citationsAdded = sessionRef.current.citationsAdded.filter((c) => c.sectionId !== sectionId);
       sessionRef.current.editEvents.push({
         timestamp: Date.now(),
         sectionId,
@@ -328,7 +360,9 @@ export default function EditPage() {
   }, []);
 
   const handleReferencesChange = useCallback((sectionId: string, citations: import('@/types').Citation[]) => {
-    const prevCitations = editedCitationsRef.current[sectionId] || [];
+    const prevCitations =
+      editedCitationsRef.current[sectionId] ??
+      articleRef.current?.sections.find((s) => s.id === sectionId)?.citations ?? [];
     setEditedCitations((prev) => {
       const next = { ...prev, [sectionId]: citations };
       editedCitationsRef.current = next;
@@ -372,6 +406,12 @@ export default function EditPage() {
           contentBefore: `[ref removed] ${c.text.slice(0, 80)} | ${c.url || 'no-url'}`,
           contentAfter: '',
         });
+        // Withdrawing a reference you added means you did not add it
+        if (c.id.startsWith('new-')) {
+          sessionRef.current.citationsAdded = sessionRef.current.citationsAdded.filter(
+            (a) => !(a.sectionId === sectionId && a.referenceText === c.text)
+          );
+        }
       }
     }
   }, []);
@@ -405,29 +445,25 @@ export default function EditPage() {
       if (!editingSectionId) return;
 
       if (action === 'cite') {
-        const refText = prompt('Enter reference text or URL:');
-        if (refText && sessionRef.current) {
-          const citation: CitationEvent = {
-            timestamp: Date.now(),
-            sectionId: editingSectionId,
-            referenceText: refText,
-            url: refText.startsWith('http') ? refText : undefined,
-          };
-          sessionRef.current.citationsAdded.push(citation);
-
-          // Insert citation marker into content
-          const currentContent = editedContent[editingSectionId] || '';
-          const citationCount = sessionRef.current.citationsAdded.length;
-          setEditedContent((prev) => ({
-            ...prev,
-            [editingSectionId]: currentContent + ` [${citationCount}]`,
-          }));
+        const refText = prompt('Enter reference text or URL:')?.trim();
+        if (refText) {
+          // Same path as the reference panel, so the marker, the reference list
+          // and the metrics all see it.
+          const current =
+            editedCitationsRef.current[editingSectionId] ??
+            articleRef.current?.sections.find((s) => s.id === editingSectionId)?.citations ?? [];
+          const citation = newCitation(current, refText, refText.startsWith('http') ? refText : undefined);
+          handleReferencesChange(editingSectionId, [...current, citation]);
+          handleContentChange(
+            editingSectionId,
+            `${editedContentRef.current[editingSectionId] || ''} [${citation.index}]`,
+          );
         }
       }
       // Other toolbar actions can insert markup but for textarea editing
       // they're more about the gesture than the formatting
     },
-    [editingSectionId, editedContent]
+    [editingSectionId, handleContentChange, handleReferencesChange]
   );
 
   const handleClaimView = useCallback((claimId: string) => {
@@ -453,6 +489,16 @@ export default function EditPage() {
       sessionRef.current.arbiterInteractions.push(interaction);
     }
   }, []);
+
+  // One 'view' per group opened, whose duration runs until it is closed.
+  const handleGroupOpen = useCallback((groupId: string | null) => {
+    bankTime();
+    openGroupRef.current = null;
+    if (!groupId || !sessionRef.current) return;
+    const interaction: ArbiterInteraction = { timestamp: Date.now(), claimId: `group:${groupId}`, action: 'view', duration: 0 };
+    sessionRef.current.arbiterInteractions.push(interaction);
+    openGroupRef.current = { interaction, since: Date.now() };
+  }, [bankTime]);
 
   // Sidebar claims name the section they want fixed. Clicking that target opens
   // the section and scrolls to it, so the editor never has to hunt for it.
@@ -508,13 +554,9 @@ export default function EditPage() {
       });
     }
 
-    // Finalize section timing
-    if (sectionFocusStart.current) {
-      const elapsed = Date.now() - sectionFocusStart.current.startTime;
-      const sId = sectionFocusStart.current.sectionId;
-      sessionRef.current.sectionTimes[sId] =
-        (sessionRef.current.sectionTimes[sId] || 0) + elapsed;
-    }
+    bankTime();
+    sectionFocusStart.current = null;
+    openGroupRef.current = null;
 
     sessionRef.current.endedAt = Date.now();
     sessionRef.current.totalEditTime = sessionRef.current.endedAt - sessionRef.current.startedAt;
@@ -535,7 +577,7 @@ export default function EditPage() {
           sessionRef.current,
           art,
           gt,
-          claimGroups.length > 0 ? claimGroups : undefined,
+          claimGroupsRef.current.length > 0 ? claimGroupsRef.current : undefined,
         );
         // Compute citation reliability if domain data is available
         try {
@@ -585,7 +627,7 @@ export default function EditPage() {
       localStorage.removeItem(`wikicred_timer_start_editing-2`);
       window.location.href = '/survey';
     }
-  }, [editedContent, participant, phase]);
+  }, [bankTime, participant, phase]);
 
   const handleContinueToTask2 = useCallback(() => {
     localStorage.setItem(LS_KEYS.PHASE, 'editing-2');
@@ -854,6 +896,7 @@ export default function EditPage() {
             }
             onClaimView={handleClaimView}
             onClaimClick={handleClaimClick}
+            onGroupOpen={handleGroupOpen}
             onLinkEvent={handleLinkEvent}
             editableSectionIds={editableSectionIds}
             onJumpToSection={handleJumpToSection}
@@ -875,6 +918,7 @@ export default function EditPage() {
           }
           onClaimView={handleClaimView}
           onClaimClick={handleClaimClick}
+          onGroupOpen={handleGroupOpen}
           onLinkEvent={handleLinkEvent}
           editableSectionIds={editableSectionIds}
           onJumpToSection={handleJumpToSection}

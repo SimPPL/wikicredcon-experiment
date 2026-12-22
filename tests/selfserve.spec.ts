@@ -76,6 +76,7 @@ for (const a of index) {
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('download-json').click()]);
     const body = JSON.parse(readFileSync((await dl.path())!, 'utf8'));
     expect(body.run.articleId).toBe(a.id);
+    console.log(`RUN ${body.run.runId}`); // names the stored row when run against the deployment
     expect(body.summary.claimsUsed).toBe(1);
     const [csv] = await Promise.all([page.waitForEvent('download'), page.getByTestId('download-csv').click()]);
     expect(readFileSync((await csv.path())!, 'utf8')).toContain('Added during the self-serve test.');
