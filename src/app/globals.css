@@ -41,6 +41,8 @@ body {
   font-size: 1rem;
   line-height: 1.6;
   color: var(--wiki-text);
+  /* Long reference URLs otherwise stretch the page past a phone screen */
+  overflow-wrap: anywhere;
 }
 
 .wiki-article h1 {

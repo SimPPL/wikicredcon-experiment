@@ -836,7 +836,7 @@ export default function EditPage() {
               </p>
 
               {/* Action buttons — matches Wikipedia's button row */}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   onClick={handlePublishClick}
                   className="px-5 py-1.5 text-white rounded cursor-pointer text-sm font-semibold"
